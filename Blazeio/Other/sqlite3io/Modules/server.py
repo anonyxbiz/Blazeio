@@ -60,6 +60,7 @@ class Server:
         app.states = io.ddict()
         app.cond = io.ioCondition()
         app.signature_client = app.Sql.SignatureClient(app.Sql.App.secret_key)
+        io.Scope.Sql.web.create_task_on_start(app.commit_daemon())
         io.Scope.Sql.web.on_exit_middleware(app.on_exit)
         io.Scope.Sql.web.attach(app)
 
