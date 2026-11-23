@@ -53,7 +53,7 @@ class Events:
 class Server:
     __slots__ = ("Sql", "conns", "cond", "signature_client", "states",)
     accept_methods: tuple = ("POST", "PUT")
-    commit_frequency: int = (60**2)
+    commit_frequency: int = ((60**2)*24)
     def __init__(app):
         app.Sql = io.Scope.Sql
         app.conns = io.ddict()
@@ -90,13 +90,8 @@ class Server:
                 try:
                     cursor = conn.cursor()
                     cursor.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-
-                    await io.plog.b_green("sqlite3io", "Checkpoint(%s) result: %s" % (db_path, cursor.fetchone()))
-                    
-                    cursor.execute("PRAGMA synchronous = FULL;")
-                    cursor.execute("PRAGMA optimize;")
+                    cursor.fetchall()
                     conn.commit()
-                    cursor.execute("PRAGMA wal_checkpoint;")
                     conn.close()
                 except io.Scope.Sql.sqlite3.Error as e:
                     await io.plog.b_red("sqlite3io", "an error occurred", e)
