@@ -64,6 +64,21 @@ class Server:
         io.Scope.Sql.web.on_exit_middleware(app.on_exit)
         io.Scope.Sql.web.attach(app)
 
+    async def aclose_conn(app, conn):
+        try:
+            conn.commit()
+        except:
+            pass
+
+        try:
+            cursor = conn.cursor()
+            cursor.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+            cursor.fetchall()
+            conn.commit()
+            conn.close()
+        except io.Scope.Sql.sqlite3.Error as e:
+            await io.plog.b_red("sqlite3io", "an error occurred", e)
+
     async def commit_conns(app):
         async with app.cond:
             for conn in list(app.conns.values()):
@@ -81,20 +96,8 @@ class Server:
                     continue
 
                 await io.plog.b_green("sqlite3io", "saving and closing database (%s)..." % db_path)
-            
-                try:
-                    conn.commit()
-                except:
-                    pass
 
-                try:
-                    cursor = conn.cursor()
-                    cursor.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-                    cursor.fetchall()
-                    conn.commit()
-                    conn.close()
-                except io.Scope.Sql.sqlite3.Error as e:
-                    await io.plog.b_red("sqlite3io", "an error occurred", e)
+                await app.aclose_conn(conn)
 
         await io.plog.b_green("sqlite3io", "exited safely...")
 
