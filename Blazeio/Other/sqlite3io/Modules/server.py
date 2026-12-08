@@ -175,10 +175,7 @@ class Server:
 
             query = io.ddict(form = form)
 
-            if not (ttl := query.form.get("ttl")):
-                query.ttl = 0
-
-            elif not isinstance(ttl, int):
+            if not isinstance(ttl := query.form.get("ttl", app.Sql.App.connection_ttl), int):
                 raise io.Abort("ttl must be an int", 403)
             else:
                 query.ttl = int(ttl)
