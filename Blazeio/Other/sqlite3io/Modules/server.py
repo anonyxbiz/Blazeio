@@ -1,6 +1,25 @@
 # ./Other/sqlite3io/Modules/server.py
 import Blazeio as io
 
+@io.Scope.Sql
+class SqlConnection:
+    def __init__(app, *args, **kwargs):
+        app.__perf_counter__ = io.perf_counter()
+        app.__ttl__ = kwargs.pop("__ttl__", ((60**2)*24))
+        app.__conn__ = io.Scope.Sql.sqlite3.connect(*args, **kwargs)
+
+    def __getattr__(app, name):
+        return getattr(app.__conn__, name)
+
+    def __enter__(app):
+        return app.__conn__.__enter__()
+
+    def __exit__(app, *exc):
+        return app.__conn__.__exit__(*exc)
+
+    def is_expired(app):
+        return (not app.__ttl__ or (io.perf_counter() - app.__perf_counter__) > app.__ttl__)
+
 @io.Scope.Sql.instantiate
 class Auth:
     __slots__ = ("routes",)
@@ -104,12 +123,18 @@ class Server:
     def mux(app, delimiter, data):
         return b"%b%X%b%b" % (delimiter, len(data), delimiter, data.encode())
     
-    async def get_or_create_conn(app, r: io.BlazeioProtocol, sqlliteio_db_path: str):
+    async def get_or_create_conn(app, r: io.BlazeioProtocol, sqlliteio_db_path: str, **kwargs):
         async with app.cond:
             if (conn := app.conns.get(sqlliteio_db_path)):
-                return conn
+                if not conn.is_expired():
+                    return conn
+                else:
+                    await io.plog.b_yellow("connection expired, closing...")
+                    await app.aclose_conn(conn)
+                    
+                    await io.plog.b_yellow("connection closed...")
 
-            app.conns[sqlliteio_db_path] = (conn := app.Sql.sqlite3.connect(sqlliteio_db_path, check_same_thread = False))
+            app.conns[sqlliteio_db_path] = (conn := io.Scope.Sql.SqlConnection(sqlliteio_db_path, check_same_thread = False, **kwargs))
 
             state = app.states[sqlliteio_db_path] = io.ddict(lock = io.ioCondition(), executor = io.Scope.Sql.ThreadPoolExecutor(max_workers=1))
 
@@ -150,11 +175,19 @@ class Server:
 
             query = io.ddict(form = form)
 
+            if not (ttl := query.form.get("ttl")):
+                query.ttl = 0
+
+            elif not isinstance(ttl, int):
+                raise io.Abort("ttl must be an int", 403)
+            else:
+                query.ttl = int(ttl)
+
             if not (sqlliteio_db_path := r.headers.get(app.Sql.App.sqlliteio_db_path_header)):
                 raise io.Abort("sqlliteio_db_path header is required but its missing", 401)
             
-            if not (conn := app.conns.get(sqlliteio_db_path)):
-                conn = await app.get_or_create_conn(r, sqlliteio_db_path)
+            # if not (conn := app.conns.get(sqlliteio_db_path)):
+            conn = await app.get_or_create_conn(r, sqlliteio_db_path, __ttl__ = query.ttl)
 
             query.args, query.sqlliteio_db_path, query.conn, query.cursor, query.delimiter = [form.q], sqlliteio_db_path, conn, conn.cursor(), str(r.headers.get(app.Sql.App.sqlliteio_delimiter_header, "\x15")).encode()
 

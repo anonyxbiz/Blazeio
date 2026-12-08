@@ -118,14 +118,15 @@ class Modules:
                 return token
 
 class SqlSession(Modules, Migrators):
-    __slots__ = ("url", "conn", "schema", "secret_key", "sqlliteio_db_path", "table_checks_completion_event", "signature_client", "connection_ids")
+    __slots__ = ("url", "conn", "schema", "secret_key", "sqlliteio_db_path", "table_checks_completion_event", "signature_client", "connection_ids", "connection_kwargs")
     max_connection_id = 20
-    def __init__(app, url: str, secret_key: str, sqlliteio_db_path: str, schema: dict = {}, initialize: bool = False):
+    def __init__(app, url: str, secret_key: str, sqlliteio_db_path: str, schema: dict = {}, initialize: bool = False, **connection_kwargs):
         io.set_from_args(app, locals(), (str, dict))
         app.sanitize_url()
         app.signature_client = SignatureClient(app.secret_key)
         app.table_checks_completion_event = io.SharpEvent()
         app.connection_ids = 0
+        app.connection_kwargs = connection_kwargs
         if app.schema: app.prepare_tables()
         if initialize: io.create_task(app.initialize())
 
@@ -199,7 +200,7 @@ class SqlSession(Modules, Migrators):
             row_count += 1
 
     async def execute(app, q, *parameters, **kwargs):
-        data = io.ddict(q = q, parameters = [], mode = "execute", **kwargs)
+        data = io.ddict(q = q, parameters = [], mode = "execute", **kwargs, **app.connection_kwargs)
         for i in parameters:
             data.parameters.append(app.sanitize_value(i))
 
