@@ -4,9 +4,7 @@ import Blazeio as io
 @io.Scope.Sql
 class SqlConnection:
     def __init__(app, *args, **kwargs):
-        app.__perf_counter__ = io.perf_counter()
-        app.__ttl__ = kwargs.pop("__ttl__", ((60**2)*24))
-        app.__conn__ = io.Scope.Sql.sqlite3.connect(*args, **kwargs)
+        app.cond, app.__perf_counter__, app.__ttl__, app.__conn__ = io.ioCondition(), io.perf_counter(), kwargs.pop("__ttl__", ((60**2)*24)), io.Scope.Sql.sqlite3.connect(*args, **kwargs)
 
     def __getattr__(app, name):
         return getattr(app.__conn__, name)
@@ -19,6 +17,15 @@ class SqlConnection:
 
     def is_expired(app):
         return (not app.__ttl__ or (io.perf_counter() - app.__perf_counter__) > app.__ttl__)
+
+    async def __aenter__(app):
+        return await app.cond.__aenter__()
+
+    async def __aexit__(app, *args):
+        return await app.cond.__aexit__(*args)
+
+    def __exit__(app, *exc):
+        return app.__conn__.__exit__(*exc)
 
 @io.Scope.Sql.instantiate
 class Auth:
@@ -129,14 +136,10 @@ class Server:
                 if not conn.is_expired():
                     return conn
                 else:
-                    await io.plog.b_yellow("connection expired, closing...")
-                    await app.aclose_conn(conn)
-                    
-                    await io.plog.b_yellow("connection closed...")
+                    async with conn:
+                        await app.aclose_conn(conn)
 
             app.conns[sqlliteio_db_path] = (conn := io.Scope.Sql.SqlConnection(sqlliteio_db_path, check_same_thread = False, **kwargs))
-
-            state = app.states[sqlliteio_db_path] = io.ddict(lock = io.ioCondition(), executor = io.Scope.Sql.ThreadPoolExecutor(max_workers=1))
 
             conn.execute("PRAGMA journal_mode = WAL;")
             conn.execute("PRAGMA synchronous = NORMAL;")
@@ -182,8 +185,7 @@ class Server:
 
             if not (sqlliteio_db_path := r.headers.get(app.Sql.App.sqlliteio_db_path_header)):
                 raise io.Abort("sqlliteio_db_path header is required but its missing", 401)
-            
-            # if not (conn := app.conns.get(sqlliteio_db_path)):
+
             conn = await app.get_or_create_conn(r, sqlliteio_db_path, __ttl__ = query.ttl)
 
             query.args, query.sqlliteio_db_path, query.conn, query.cursor, query.delimiter = [form.q], sqlliteio_db_path, conn, conn.cursor(), str(r.headers.get(app.Sql.App.sqlliteio_delimiter_header, "\x15")).encode()
@@ -203,10 +205,7 @@ class Server:
         await r.prepare({"Transfer-encoding": "chunked", "Content-type": "video/mp4", "Cache-Control": "no-store, no-cache, must-revalidate, private", "Cloudflare-CDN-Cache-Control": "no-store, no-cache", "Pragma": "no-cache", "X-Accel-Buffering": "no"}, 200)
 
         try:
-            if query.form.get("to_thread"):
-                async with app.states[query.sqlliteio_db_path].lock:
-                    await io.ioConf.loop.run_in_executor(app.states[query.sqlliteio_db_path].executor, query.executor, *tuple(query.args))
-            else:
+            async with query.conn:
                 query.executor(*tuple(query.args))
 
         except Exception as e:
