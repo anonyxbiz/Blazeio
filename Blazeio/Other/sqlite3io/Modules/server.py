@@ -25,12 +25,10 @@ class SqlConnectionCursor:
         return await app.__conn__.__aexit__(*args)
 
     async def execute(app, *args, **kwargs):
-        async with app.__conn__.cond:
-            return await io.to_thread(app.__cursor__.execute, *args, **kwargs)
+        return await io.to_thread(app.__cursor__.execute, *args, **kwargs)
 
     async def executemany(app, *args, **kwargs):
-        async with app.__conn__.cond:
-            return await io.to_thread(app.__cursor__.executemany, *args, **kwargs)
+        return await io.to_thread(app.__cursor__.executemany, *args, **kwargs)
 
 @io.Scope.Sql
 class SqlConnection:
@@ -242,7 +240,8 @@ class Server:
         await r.prepare({"Transfer-encoding": "chunked", "Content-type": "video/mp4", "Cache-Control": "no-store, no-cache, must-revalidate, private", "Cloudflare-CDN-Cache-Control": "no-store, no-cache", "Pragma": "no-cache", "X-Accel-Buffering": "no"}, 200)
 
         try:
-            await query.executor(*tuple(query.args))
+            async with query.conn:
+                await query.executor(*tuple(query.args))
         except Exception as e:
             raise io.Eof(await r.write(app.mux(query.delimiter, io.dumps(io.ddict(error = str(e))))))
  
