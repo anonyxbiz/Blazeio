@@ -25,10 +25,18 @@ class SqlConnectionCursor:
         return await app.__conn__.__aexit__(*args)
 
     async def execute(app, *args, **kwargs):
-        return await io.to_thread(app.__cursor__.execute, *args, **kwargs)
+        try:
+            return await io.to_thread(app.__cursor__.execute, *args, **kwargs)
+        except io.Scope.Sql.sqlite3.InterfaceError:
+            async with app.__conn__.cond:
+                return await io.to_thread(app.__cursor__.execute, *args, **kwargs)
 
     async def executemany(app, *args, **kwargs):
-        return await io.to_thread(app.__cursor__.executemany, *args, **kwargs)
+        try:
+            return await io.to_thread(app.__cursor__.executemany, *args, **kwargs)
+        except io.Scope.Sql.sqlite3.InterfaceError:
+            async with app.__conn__.cond:
+                return await io.to_thread(app.__cursor__.executemany, *args, **kwargs)
 
 @io.Scope.Sql
 class SqlConnection:
