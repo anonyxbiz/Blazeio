@@ -2,9 +2,41 @@
 import Blazeio as io
 
 @io.Scope.Sql
+class SqlConnectionCursor:
+    def __init__(app, conn, *args, **kwargs):
+        app.__conn__, app.__cursor__ = conn, conn.cursor(*args, **kwargs)
+
+    def __getattr__(app, name):
+        return getattr(app.__cursor__, name)
+
+    def __enter__(app):
+        return app.__cursor__.__enter__()
+
+    def __exit__(app, *exc):
+        return app.__cursor__.__exit__(*exc)
+
+    def __iter__(app):
+        return app.__cursor__.__iter__()
+
+    async def __aenter__(app):
+        return await app.__conn__.__aenter__()
+
+    async def __aexit__(app, *args):
+        return await app.__conn__.__aexit__(*args)
+
+    async def execute(app, *args, **kwargs):
+        return await io.to_thread(app.__cursor__.execute, *args, **kwargs)
+
+    async def executemany(app, *args, **kwargs):
+        return await io.to_thread(app.__cursor__.executemany, *args, **kwargs)
+
+@io.Scope.Sql
 class SqlConnection:
     def __init__(app, *args, **kwargs):
         app.cond, app.__perf_counter__, app.__ttl__, app.__conn__ = io.ioCondition(), io.perf_counter(), kwargs.pop("__ttl__", ((60**2)*24)), io.Scope.Sql.sqlite3.connect(*args, **kwargs)
+
+    def cursor(app, *args, **kwargs):
+        return io.Scope.Sql.SqlConnectionCursor(app.__conn__, *args, **kwargs)
 
     def __getattr__(app, name):
         return getattr(app.__conn__, name)
@@ -24,8 +56,11 @@ class SqlConnection:
     async def __aexit__(app, *args):
         return await app.cond.__aexit__(*args)
 
-    def __exit__(app, *exc):
-        return app.__conn__.__exit__(*exc)
+    async def execute(app, *args, **kwargs):
+        return await io.to_thread(app.__conn__.execute, *args, **kwargs)
+
+    async def executemany(app, *args, **kwargs):
+        return await io.to_thread(app.__conn__.executemany, *args, **kwargs)
 
 @io.Scope.Sql.instantiate
 class Auth:
@@ -98,7 +133,7 @@ class Server:
 
         try:
             cursor = conn.cursor()
-            cursor.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+            await cursor.execute("PRAGMA wal_checkpoint(TRUNCATE);")
             cursor.fetchall()
             conn.commit()
             conn.close()
@@ -129,7 +164,7 @@ class Server:
 
     def mux(app, delimiter, data):
         return b"%b%X%b%b" % (delimiter, len(data), delimiter, data.encode())
-    
+
     async def get_or_create_conn(app, r: io.BlazeioProtocol, sqlliteio_db_path: str, **kwargs):
         async with app.cond:
             if (conn := app.conns.get(sqlliteio_db_path)):
@@ -141,14 +176,14 @@ class Server:
 
             app.conns[sqlliteio_db_path] = (conn := io.Scope.Sql.SqlConnection(sqlliteio_db_path, check_same_thread = False, **kwargs))
 
-            conn.execute("PRAGMA journal_mode = WAL;")
-            conn.execute("PRAGMA synchronous = NORMAL;")
-            conn.execute("PRAGMA busy_timeout = 30000;")
-            conn.execute("PRAGMA temp_store = MEMORY;")
+            await conn.execute("PRAGMA journal_mode = WAL;")
+            await conn.execute("PRAGMA synchronous = NORMAL;")
+            await conn.execute("PRAGMA busy_timeout = 30000;")
+            await conn.execute("PRAGMA temp_store = MEMORY;")
 
             if app.Sql.App.connection_commands:
                 for i in app.Sql.App.connection_commands.split(";"):
-                    conn.execute("%s;" % i)
+                    await conn.execute("%s;" % i)
 
         return conn
 
@@ -206,7 +241,7 @@ class Server:
 
         try:
             async with query.conn:
-                query.executor(*tuple(query.args))
+                await query.executor(*tuple(query.args))
 
         except Exception as e:
             raise io.Eof(await r.write(app.mux(query.delimiter, io.dumps(io.ddict(error = str(e))))))
