@@ -3,8 +3,9 @@ import Blazeio as io
 
 @io.Scope.Sql
 class SqlConnectionCursor:
-    def __init__(app, conn, *args, **kwargs):
-        app.__conn__, app.__cursor__ = conn, conn.cursor(*args, **kwargs)
+    __slots__ = ("sqlconn", "__conn__", "__cursor__")
+    def __init__(app, sqlconn, conn, *args, **kwargs):
+        app.sqlconn, app.__conn__, app.__cursor__ = sqlconn, conn, conn.cursor(*args, **kwargs)
 
     def __getattr__(app, name):
         return getattr(app.__cursor__, name)
@@ -25,18 +26,19 @@ class SqlConnectionCursor:
         return await app.__conn__.__aexit__(*args)
 
     async def execute(app, *args, **kwargs):
-        return await io.to_thread(app.__cursor__.execute, *args, **kwargs)
+        return await app.sqlconn.loop.run_in_executor(app.sqlconn.executor, app.__cursor__.execute, *args, **kwargs)
 
     async def executemany(app, *args, **kwargs):
-        return await io.to_thread(app.__cursor__.executemany, *args, **kwargs)
+        return await app.sqlconn.loop.run_in_executor(app.sqlconn.executor, app.__cursor__.executemany, *args, **kwargs)
 
 @io.Scope.Sql
 class SqlConnection:
-    def __init__(app, *args, **kwargs):
-        app.cond, app.__perf_counter__, app.__ttl__, app.__conn__ = io.ioCondition(), io.perf_counter(), kwargs.pop("__ttl__", ((60**2)*24)), io.Scope.Sql.sqlite3.connect(*args, **kwargs)
+    __slots__ = ("db_path", "loop", "executor", "cond", "__perf_counter__", "__ttl__", "__conn__")
+    def __init__(app, db_path: str, *args, **kwargs):
+        app.db_path, app.loop, app.executor, app.cond, app.__perf_counter__, app.__ttl__, app.__conn__ = db_path, io.ioConf.get_event_loop(), io.Scope.Sql.ThreadPoolExecutor(max_workers=1), io.ioCondition(), io.perf_counter(), kwargs.pop("__ttl__", ((60**2)*24)), io.Scope.Sql.sqlite3.connect(db_path, *args, **kwargs)
 
     def cursor(app, *args, **kwargs):
-        return io.Scope.Sql.SqlConnectionCursor(app.__conn__, *args, **kwargs)
+        return io.Scope.Sql.SqlConnectionCursor(app, app.__conn__, *args, **kwargs)
 
     def __getattr__(app, name):
         return getattr(app.__conn__, name)
@@ -50,17 +52,31 @@ class SqlConnection:
     def is_expired(app):
         return (not app.__ttl__ or (io.perf_counter() - app.__perf_counter__) > app.__ttl__)
 
+    async def aclose(app):
+        try:
+            await app.acommit()
+            cursor = app.cursor()
+            await cursor.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+            cursor.fetchall()
+            await app.acommit()
+            app.__conn__.close()
+        except io.Scope.Sql.sqlite3.Error as e:
+            await io.plog.b_red("sqlite3io", "an error occurred while closing database (%s)..." % app.db_path, e)
+
     async def __aenter__(app):
         return await app.cond.__aenter__()
 
     async def __aexit__(app, *args):
         return await app.cond.__aexit__(*args)
 
+    async def acommit(app):
+        return await app.loop.run_in_executor(app.executor, app.__conn__.commit)
+
     async def execute(app, *args, **kwargs):
-        return await io.to_thread(app.__conn__.execute, *args, **kwargs)
+        return await app.loop.run_in_executor(app.executor, app.__conn__.execute, *args, **kwargs)
 
     async def executemany(app, *args, **kwargs):
-        return await io.to_thread(app.__conn__.executemany, *args, **kwargs)
+        return await app.loop.run_in_executor(app.executor, app.__conn__.executemany, *args, **kwargs)
 
 @io.Scope.Sql.instantiate
 class Auth:
@@ -126,41 +142,23 @@ class Server:
         io.Scope.Sql.web.attach(app)
 
     async def aclose_conn(app, conn):
-        try:
-            conn.commit()
-        except:
-            pass
-
-        try:
-            cursor = conn.cursor()
-            await cursor.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-            cursor.fetchall()
-            conn.commit()
-            conn.close()
-        except io.Scope.Sql.sqlite3.Error as e:
-            await io.plog.b_red("sqlite3io", "an error occurred", e)
+        return await conn.aclose()
 
     async def commit_conns(app):
         async with app.cond:
-            for conn in list(app.conns.values()):
-                conn.commit()
+            for i in app.conns:
+                if not (conn := app.conns.get(i)): continue
+                await conn.acommit()
 
     async def commit_daemon(app):
         async for i in io.ayield(io.Scope.Sql.App.commit_frequency):
             await app.commit_conns()
 
     async def on_exit(app, conns: list = []):
-        await io.plog.b_green("sqlite3io", "exiting safely...")
         async with app.cond:
-            for db_path in (conns or list(app.conns.keys())):
-                if not (conn := app.conns.pop(db_path, None)): 
-                    continue
-
-                await io.plog.b_green("sqlite3io", "saving and closing database (%s)..." % db_path)
-
-                await app.aclose_conn(conn)
-
-        await io.plog.b_green("sqlite3io", "exited safely...")
+            for conn in (conns or list(app.conns.values())):
+                if not app.conns.pop(conn.db_path, None): continue
+                await conn.aclose()
 
     def mux(app, delimiter, data):
         return b"%b%X%b%b" % (delimiter, len(data), delimiter, data.encode())
@@ -240,8 +238,7 @@ class Server:
         await r.prepare({"Transfer-encoding": "chunked", "Content-type": "video/mp4", "Cache-Control": "no-store, no-cache, must-revalidate, private", "Cloudflare-CDN-Cache-Control": "no-store, no-cache", "Pragma": "no-cache", "X-Accel-Buffering": "no"}, 200)
 
         try:
-            async with query.conn:
-                await query.executor(*tuple(query.args))
+            await query.executor(*tuple(query.args))
         except Exception as e:
             raise io.Eof(await r.write(app.mux(query.delimiter, io.dumps(io.ddict(error = str(e))))))
  
