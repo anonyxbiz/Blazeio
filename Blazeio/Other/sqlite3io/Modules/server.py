@@ -26,21 +26,17 @@ class SqlConnectionCursor:
         return await app.__conn__.__aexit__(*args)
 
     async def execute(app, *args, **kwargs):
-        return app.__cursor__.execute(*args, **kwargs)
-
-        async with app.sqlconn:
-            return await app.sqlconn.loop.run_in_executor(app.sqlconn.executor, app.__cursor__.execute, *args, **kwargs)
+        async with app.sqlconn: return app.__cursor__.execute(*args, **kwargs)
 
     async def executemany(app, *args, **kwargs):
-        return app.__cursor__.executemany(*args, **kwargs)
-        async with app.sqlconn:
-            return await app.sqlconn.loop.run_in_executor(app.sqlconn.executor, app.__cursor__.executemany, *args, **kwargs)
+        async with app.sqlconn: return app.__cursor__.executemany(*args, **kwargs)
 
 @io.Scope.Sql
 class SqlConnection:
-    __slots__ = ("db_path", "loop", "executor", "cond", "__perf_counter__", "__ttl__", "__conn__")
+    __slots__ = ("args", "kwargs", "db_path", "loop", "executor", "cond", "__perf_counter__", "__ttl__", "__conn__", "task")
     def __init__(app, db_path: str, *args, **kwargs):
-        app.db_path, app.loop, app.executor, app.cond, app.__perf_counter__, app.__ttl__, app.__conn__ = db_path, io.ioConf.get_event_loop(), io.Scope.Sql.ThreadPoolExecutor(max_workers=1), io.ioCondition(), io.perf_counter(), kwargs.pop("__ttl__", ((60**2)*24)), io.Scope.Sql.sqlite3.connect(db_path, *args, **kwargs)
+        app.args, app.kwargs, app.db_path, app.loop, app.executor, app.cond, app.__perf_counter__, app.__ttl__, app.__conn__ = args, kwargs, db_path, io.ioConf.get_event_loop(), io.Scope.Sql.ThreadPoolExecutor(max_workers=1), io.ioCondition(), io.perf_counter(), kwargs.pop("__ttl__", ((60**2)*24)), io.Scope.Sql.sqlite3.connect(db_path, *args, **kwargs)
+        app.task = io.create_task(app.refresh_connection())
 
     def cursor(app, *args, **kwargs):
         return io.Scope.Sql.SqlConnectionCursor(app, app.__conn__, *args, **kwargs)
@@ -54,19 +50,30 @@ class SqlConnection:
     def __exit__(app, *exc):
         return app.__conn__.__exit__(*exc)
 
-    def is_expired(app):
-        return (not app.__ttl__ or (io.perf_counter() - app.__perf_counter__) > app.__ttl__)
+    async def refresh_connection(app):
+        while 1:
+            await io.sleep(app.__ttl__)
+            async with app.cond:
+                try:
+                    app.__conn__.commit()
+                    app.__conn__.close()
+                except io.Scope.Sql.sqlite3.Error as e:
+                    await io.plog.b_red("sqlite3io", "an error occurred while refreshing database (%s)..." % app.db_path, e)
+                    app.__conn__.close()
+
+                app.__conn__ = io.Scope.Sql.sqlite3.connect(app.db_path, *app.args, **app.kwargs)
 
     async def aclose(app):
         try:
-            await app.acommit()
+            app.__conn__.commit()
             cursor = app.cursor()
             await cursor.execute("PRAGMA wal_checkpoint(TRUNCATE);")
             cursor.fetchall()
-            await app.acommit()
+            app.__conn__.commit()
             app.__conn__.close()
         except io.Scope.Sql.sqlite3.Error as e:
             await io.plog.b_red("sqlite3io", "an error occurred while closing database (%s)..." % app.db_path, e)
+            app.__conn__.close()
 
     async def __aenter__(app):
         return await app.cond.__aenter__()
@@ -78,16 +85,10 @@ class SqlConnection:
         return app.__conn__.commit()
 
     async def execute(app, *args, **kwargs):
-        return app.__conn__.execute(*args, **kwargs)
-
-        async with app:
-            return await app.loop.run_in_executor(app.executor, app.__conn__.execute, *args, **kwargs)
+        async with app: return app.__conn__.execute(*args, **kwargs)
 
     async def executemany(app, *args, **kwargs):
-        return app.__conn__.executemany(*args, **kwargs)
-
-        async with app:
-            return await app.loop.run_in_executor(app.executor, app.__conn__.executemany, *args, **kwargs)
+        async with app: return app.__conn__.executemany(*args, **kwargs)
 
 @io.Scope.Sql.instantiate
 class Auth:
@@ -177,11 +178,7 @@ class Server:
     async def get_or_create_conn(app, r: io.BlazeioProtocol, sqlliteio_db_path: str, **kwargs):
         async with app.cond:
             if (conn := app.conns.get(sqlliteio_db_path)):
-                if not conn.is_expired():
-                    return conn
-                else:
-                    async with conn:
-                        await app.aclose_conn(conn)
+                return conn
 
             app.conns[sqlliteio_db_path] = (conn := io.Scope.Sql.SqlConnection(sqlliteio_db_path, check_same_thread = False, **kwargs))
 
