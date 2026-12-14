@@ -143,6 +143,7 @@ class Server:
     __slots__ = ("Sql", "conns", "cond", "signature_client", "states",)
     accept_methods: tuple = ("POST", "PUT")
     commit_frequency: int = ((60**2)*24)
+    write_queries: tuple = ("INSERT", "UPDATE", "DELETE")
     def __init__(app):
         app.Sql = io.Scope.Sql
         app.conns = io.ddict()
@@ -234,6 +235,10 @@ class Server:
             query.args.append(form.parameters)
 
             query.executor = query.cursor.executemany if query.form.get("mode") == "executemany" else query.cursor.execute
+            
+            if app.Sql.App.read_only:
+                if form.q[:form.q.find(" ")].upper() in app.write_queries:
+                    raise io.Abort("Cannot perform write queries when the server is read only", 403)
 
             return query
 
