@@ -2,6 +2,30 @@
 from hmac import new as hmac_new, compare_digest
 from hashlib import sha256
 from time import time
+from Crypto.Cipher import AES
+
+class Encryption:
+    __slots__ = ("key",)
+    NONCE = b"\x00" * 8
+    def __init__(app, key):
+        app.key = key
+        if app.key:
+            app.key = key if isinstance(key, bytes) else str(key).encode()
+
+    def _cipher(app):
+        return AES.new(app.key, AES.MODE_CTR, nonce=app.NONCE)
+
+    def encrypt(app, data: bytes) -> bytes:
+        if not app.key: return data
+        if not isinstance(data, bytes):
+            data = str(data).encode()
+        return app._cipher().encrypt(data)
+
+    def decrypt(app, data: bytes) -> bytes:
+        if not app.key: return data
+        if not isinstance(data, bytes):
+            data = str(data).encode()
+        return app._cipher().decrypt(data)
 
 class SignatureClient:
     __slots__ = ("key",)

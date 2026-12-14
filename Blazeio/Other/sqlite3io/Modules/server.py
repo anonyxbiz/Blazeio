@@ -33,10 +33,11 @@ class SqlConnectionCursor:
 
 @io.Scope.Sql
 class SqlConnection:
-    __slots__ = ("args", "kwargs", "db_path", "loop", "executor", "cond", "__perf_counter__", "__ttl__", "__conn__", "task")
+    __slots__ = ("args", "kwargs", "db_path", "loop", "executor", "cond", "__perf_counter__", "__ttl__", "__conn__", "write_query_daemon_event", "write_query_daemon_queue", "write_queries_on_connection", "tasks", "event_file")
     def __init__(app, db_path: str, *args, **kwargs):
-        app.args, app.kwargs, app.db_path, app.loop, app.executor, app.cond, app.__perf_counter__, app.__ttl__, app.__conn__ = args, kwargs, db_path, io.ioConf.get_event_loop(), io.Scope.Sql.ThreadPoolExecutor(max_workers=1), io.ioCondition(), io.perf_counter(), kwargs.pop("__ttl__", ((60**2)*24)), io.Scope.Sql.sqlite3.connect(db_path, *args, **kwargs)
-        app.task = io.create_task(app.refresh_connection())
+        app.args, app.kwargs, app.db_path, app.loop, app.executor, app.cond, app.__perf_counter__, app.__ttl__, app.__conn__, app.event_file = args, kwargs, db_path, io.ioConf.get_event_loop(), io.Scope.Sql.ThreadPoolExecutor(max_workers=1), io.ioCondition(), io.perf_counter(), kwargs.pop("__ttl__", ((60**2)*24)), io.Scope.Sql.sqlite3.connect(db_path, *args, **kwargs), "%s.events" % db_path
+        app.write_query_daemon_event, app.write_query_daemon_queue, app.write_queries_on_connection = io.SharpEvent(), io.deque(), 0
+        app.tasks = [io.create_task(app.daemon()), io.create_task(app.write_query_daemon())]
 
     def cursor(app, *args, **kwargs):
         return io.Scope.Sql.SqlConnectionCursor(app, app.__conn__, *args, **kwargs)
@@ -50,18 +51,44 @@ class SqlConnection:
     def __exit__(app, *exc):
         return app.__conn__.__exit__(*exc)
 
-    async def refresh_connection(app):
-        while 1:
-            await io.sleep(app.__ttl__)
-            async with app.cond:
-                try:
-                    app.__conn__.commit()
-                    app.__conn__.close()
-                except io.Scope.Sql.sqlite3.Error as e:
-                    await io.plog.b_red("sqlite3io", "an error occurred while refreshing database (%s)..." % app.db_path, e)
-                    app.__conn__.close()
+    def write_query(app, query: dict):
+        app.write_queries_on_connection = 1
+        app.write_query_daemon_queue.append(query)
+        app.write_query_daemon_event.set()
 
-                app.__conn__ = io.Scope.Sql.sqlite3.connect(app.db_path, *app.args, **app.kwargs)
+    async def drain_write_query_queue(app):
+        async with io.async_open(app.event_file, "ab") as f:
+            while app.write_query_daemon_queue:
+                await f.write(b"\n%b" % io.Scope.Sql.App.encryption_client.encrypt(io.dumps(app.write_query_daemon_queue.popleft(), indent=0).encode()))
+
+    async def write_query_daemon(app):
+        while 1:
+            await app.write_query_daemon_event.wait_clear()
+            await app.drain_write_query_queue()
+
+    async def daemon(app):
+        if not io.path.exists(app.event_file):
+            await io.asave(app.event_file, b"", mode = "ab")
+
+        with io.Scope.Sql.Inotify() as inotify:
+            inotify.add_watch(app.event_file, io.Scope.Sql.Mask.MODIFY | io.Scope.Sql.Mask.CLOSE_WRITE)
+
+            async for event in inotify:
+                if event.path == app.event_file: continue
+                
+                if app.write_queries_on_connection:
+                    app.write_queries_on_connection = 0
+                    continue
+
+                async with app.cond:
+                    try:
+                        app.__conn__.commit()
+                        app.__conn__.close()
+                    except io.Scope.Sql.sqlite3.Error as e:
+                        await io.plog.b_red("sqlite3io", "an error occurred while refreshing database (%s)..." % app.db_path, e)
+                        app.__conn__.close()
+    
+                    app.__conn__ = io.Scope.Sql.sqlite3.connect(app.db_path, *app.args, **app.kwargs)
 
     async def aclose(app):
         try:
@@ -257,6 +284,7 @@ class Server:
  
         if not query.cursor.description:
             io.Scope.Sql.Events.add_event(query.form, query.cursor)
+            query.conn.write_query(query.form)
             raise io.Eof(await r.write(app.mux(query.delimiter, io.dumps(io.ddict(success = True)))), io.Scope.Sql.Events.add_event(query.form, query.cursor))
 
         columns = [col[0] for col in query.cursor.description]
