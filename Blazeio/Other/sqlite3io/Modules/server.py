@@ -60,7 +60,7 @@ class SqlConnection:
         async with io.async_open(app.event_file, "ab") as f:
             while app.write_query_daemon_queue:
                 await f.write(b"\n%b" % io.Scope.Sql.App.encryption_client.encrypt(io.dumps(app.write_query_daemon_queue.popleft(), indent=0).encode()))
-
+        
     async def write_query_daemon(app):
         while 1:
             await app.write_query_daemon_event.wait_clear()

@@ -11,6 +11,7 @@ class Encryption:
         app.key = key
         if app.key:
             app.key = key if isinstance(key, bytes) else str(key).encode()
+            app.key = sha256(app.key).digest()
 
     def _cipher(app):
         return AES.new(app.key, AES.MODE_CTR, nonce=app.NONCE)
