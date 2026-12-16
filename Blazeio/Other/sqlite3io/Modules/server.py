@@ -288,8 +288,11 @@ class Server:
             raise io.Eof(await r.write(app.mux(query.delimiter, io.dumps(io.ddict(success = True)))), io.Scope.Sql.Events.add_event(query.form, query.cursor))
 
         columns = [col[0] for col in query.cursor.description]
-
-        for row in query.cursor:
-            await r.write(app.mux(query.delimiter, io.dumps(dict(zip(columns, row)))))
+        
+        try:
+            for row in query.cursor:
+                await r.write(app.mux(query.delimiter, io.dumps(dict(zip(columns, row)))))
+        except io.Scope.Sql.sqlite3.Error:
+            ...
 
 if __name__ == "__main__": ...
