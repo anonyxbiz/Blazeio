@@ -134,6 +134,13 @@ class Request(Depreciated):
         ...
 
     @classmethod
+    def slug_from_tail(app, r: BlazeioProtocol):
+        slug = r.tail[len(r.path):]
+        if (idx := slug.find('?')) != -1:
+            slug = slug[:idx]
+        return r.url_decode_sync(slug)
+
+    @classmethod
     def get_cookie(app, r, val: str = ""):
         if not Context.is_prot(r):
             val, r = r, Context.r_sync()
