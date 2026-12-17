@@ -181,9 +181,6 @@ class Server:
         io.Scope.Sql.web.on_exit_middleware(app.on_exit)
         io.Scope.Sql.web.attach(app)
 
-    async def aclose_conn(app, conn):
-        return await conn.aclose()
-
     async def commit_conns(app):
         async with app.cond:
             for i in app.conns:
