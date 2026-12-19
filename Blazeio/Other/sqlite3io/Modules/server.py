@@ -46,6 +46,7 @@ class SqlConnection:
 
     def create_connection(app):
         app.__conn__ = io.Scope.Sql.sqlite3.connect(app.db_path, *app.args, **app.kwargs)
+        app.write_queries_on_connection = 0
 
     async def cursor(app, *args, **kwargs):
         async with app:
@@ -61,7 +62,7 @@ class SqlConnection:
         return app.__conn__.__exit__(*exc)
 
     def write_query(app, query: dict):
-        app.write_queries_on_connection = 1
+        app.write_queries_on_connection += 1
         app.write_query_daemon_queue.append(query)
         app.write_query_daemon_event.set()
 
@@ -94,7 +95,7 @@ class SqlConnection:
 
     async def ttl_daemon(app):
         async for i in io.ayield(app.__ttl__):
-            if not i: continue
+            if not i or not app.write_queries_on_connection: continue
             await app.aclose()
             app.create_connection()
 
