@@ -233,13 +233,18 @@ class StreamToFile:
         return _
 
     async def write(app):
-        async with async_open(app.file, app.mode) as f:
-            async for chunk in app.r.pull():
-                if chunk:
-                    if isinstance(chunk, (bytearray,)):
-                        chunk = bytes(chunk)
-
-                    if isinstance(chunk, (bytes,)):
-                        await f.write(chunk)
+        try:
+            async with async_open(app.file, app.mode) as f:
+                async for chunk in app.r.pull():
+                    if chunk:
+                        if isinstance(chunk, (bytearray,)):
+                            chunk = bytes(chunk)
+    
+                        if isinstance(chunk, (bytes,)):
+                            await f.write(chunk)
+        except (ClientDisconnected, BlazeioException, Exception, CancelledError):
+            if path.exists(app.file):
+                await to_thread(remove, app.file)
+            raise
 
 if __name__ == "__main__": ...
