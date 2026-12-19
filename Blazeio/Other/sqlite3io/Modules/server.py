@@ -33,14 +33,23 @@ class SqlConnectionCursor:
 
 @io.Scope.Sql
 class SqlConnection:
-    __slots__ = ("args", "kwargs", "db_path", "loop", "executor", "cond", "__perf_counter__", "__ttl__", "__conn__", "write_query_daemon_event", "write_query_daemon_queue", "write_queries_on_connection", "tasks", "event_file")
+    __slots__ = ("args", "kwargs", "db_path", "loop", "executor", "cond", "__perf_counter__", "__conn__", "write_query_daemon_event", "__ttl__", "write_query_daemon_queue", "write_queries_on_connection", "tasks", "event_file")
     def __init__(app, db_path: str, *args, **kwargs):
-        app.args, app.kwargs, app.db_path, app.loop, app.executor, app.cond, app.__perf_counter__, app.__ttl__, app.__conn__, app.event_file = args, kwargs, db_path, io.ioConf.get_event_loop(), io.Scope.Sql.ThreadPoolExecutor(max_workers=1), io.ioCondition(), io.perf_counter(), kwargs.pop("__ttl__", ((60**2)*24)), io.Scope.Sql.sqlite3.connect(db_path, *args, **kwargs), "%s.events" % db_path
+        app.args, app.kwargs, app.db_path, app.loop, app.executor, app.cond, app.__perf_counter__, app.__ttl__, app.event_file = args, kwargs, db_path, io.ioConf.get_event_loop(), io.Scope.Sql.ThreadPoolExecutor(max_workers=1), io.ioCondition(), io.perf_counter(), kwargs.pop("__ttl__", ((60**2)*24)), "%s.events" % db_path
         app.write_query_daemon_event, app.write_query_daemon_queue, app.write_queries_on_connection = io.SharpEvent(), io.deque(), 0
-        app.tasks = [io.create_task(app.daemon()), io.create_task(app.write_query_daemon())]
 
-    def cursor(app, *args, **kwargs):
-        return io.Scope.Sql.SqlConnectionCursor(app, app.__conn__, *args, **kwargs)
+        app.create_connection()
+
+        app.tasks = [io.create_task(app.write_query_daemon())]
+        if app.__ttl__:
+            app.tasks.append(io.create_task(app.ttl_daemon()))
+
+    def create_connection(app):
+        app.__conn__ = io.Scope.Sql.sqlite3.connect(app.db_path, *app.args, **app.kwargs)
+
+    async def cursor(app, *args, **kwargs):
+        async with app:
+            return io.Scope.Sql.SqlConnectionCursor(app, app.__conn__, *args, **kwargs)
 
     def __getattr__(app, name):
         return getattr(app.__conn__, name)
@@ -80,27 +89,25 @@ class SqlConnection:
                     app.write_queries_on_connection = 0
                     continue
 
-                async with app.cond:
-                    try:
-                        app.__conn__.commit()
-                        app.__conn__.close()
-                    except io.Scope.Sql.sqlite3.Error as e:
-                        await io.plog.b_red("sqlite3io", "an error occurred while refreshing database (%s)..." % app.db_path, e)
-                        app.__conn__.close()
-    
-                    app.__conn__ = io.Scope.Sql.sqlite3.connect(app.db_path, *app.args, **app.kwargs)
+                await app.aclose(1)
+                app.create_connection()
+
+    async def ttl_daemon(app):
+        async for i in io.ayield(app.__ttl__):
+            if not i: continue
+            await app.aclose()
+            app.create_connection()
 
     async def aclose(app):
-        try:
-            app.__conn__.commit()
-            cursor = app.cursor()
-            await cursor.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-            cursor.fetchall()
-            app.__conn__.commit()
-            app.__conn__.close()
-        except io.Scope.Sql.sqlite3.Error as e:
-            await io.plog.b_red("sqlite3io", "an error occurred while closing database (%s)..." % app.db_path, e)
-            app.__conn__.close()
+        async with app.cond:
+            try:
+                app.__conn__.commit()
+            except io.Scope.Sql.sqlite3.Error as e:
+                await io.plog.b_red("sqlite3io", "an error occurred while closing database (%s)..." % app.db_path, e)
+            finally:
+                app.__conn__.close()
+
+            app.__conn__ = None
 
     async def __aenter__(app):
         return await app.cond.__aenter__()
@@ -254,7 +261,7 @@ class Server:
 
             conn = await app.get_or_create_conn(r, sqlliteio_db_path, __ttl__ = query.ttl)
 
-            query.args, query.sqlliteio_db_path, query.conn, query.cursor, query.delimiter = [form.q], sqlliteio_db_path, conn, conn.cursor(), str(r.headers.get(app.Sql.App.sqlliteio_delimiter_header, "\x15")).encode()
+            query.args, query.sqlliteio_db_path, query.conn, query.cursor, query.delimiter = [form.q], sqlliteio_db_path, conn, await conn.cursor(), str(r.headers.get(app.Sql.App.sqlliteio_delimiter_header, "\x15")).encode()
 
             query.args.append(form.parameters)
 
