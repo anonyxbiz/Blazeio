@@ -226,7 +226,7 @@ class StreamPeek:
 class StreamToFile:
     __slots__ = ("r", "file", "mode")
     def __init__(app, r, file: str, mode: str = "wb"):
-        app.r, app.file, app.mode = r, size, file, mode
+        app.r, app.file, app.mode = r, file, mode
 
     def __await__(app):
         _ = yield from app.write().__await__()
