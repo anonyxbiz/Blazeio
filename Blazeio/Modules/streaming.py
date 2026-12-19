@@ -223,4 +223,23 @@ class StreamPeek:
 
         return data
 
+class StreamToFile:
+    __slots__ = ("r", "file", "mode")
+    def __init__(app, r, file: str, mode: str = "wb"):
+        app.r, app.file, app.mode = r, size, file, mode
+
+    def __await__(app):
+        _ = yield from app.write().__await__()
+        return _
+
+    async def write(app):
+        async with async_open(app.file, app.mode) as f:
+            async for chunk in app.r.pull():
+                if chunk:
+                    if isinstance(chunk, (bytearray,)):
+                        chunk = bytes(chunk)
+
+                    if isinstance(chunk, (bytes,)):
+                        await f.write(chunk)
+
 if __name__ == "__main__": ...
