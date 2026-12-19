@@ -89,14 +89,12 @@ class SqlConnection:
                     app.write_queries_on_connection = 0
                     continue
 
-                await app.aclose(1)
-                app.create_connection()
+                await app.aclose()
 
     async def ttl_daemon(app):
         async for i in io.ayield(app.__ttl__):
             if not i: continue
             await app.aclose()
-            app.create_connection()
 
     async def aclose(app):
         async with app.cond:
@@ -209,7 +207,7 @@ class Server:
 
     async def get_or_create_conn(app, r: io.BlazeioProtocol, sqlliteio_db_path: str, **kwargs):
         async with app.cond:
-            if (conn := app.conns.get(sqlliteio_db_path)):
+            if (conn := app.conns.get(sqlliteio_db_path)) and conn.__conn__:
                 return conn
 
             app.conns[sqlliteio_db_path] = (conn := io.Scope.Sql.SqlConnection(sqlliteio_db_path, check_same_thread = False, **kwargs))
