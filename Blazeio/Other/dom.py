@@ -2,18 +2,20 @@
 import Blazeio as io
 
 class Element:
-    __slots__ = ("r", "element", "on_enter", "on_exit", "attributes")
+    __slots__ = ("dom", "r", "element", "on_enter", "on_exit", "attributes")
     non_closing_elements = ( b'meta', b'link', b'img', b'video', b'audio', b'br', b'hr', b'input', b'area', b'base', b'col', b'embed', b'source', b'track', b'wbr', b'param', b'keygen', b'command')
     known_attributes = ("textContent", "innerHTML")
-    unsafe_attributes = ("href", "src")
-    def __init__(app, r: io.BlazeioProtocol, element: bytes, on_enter: (None, tuple) = None, on_exit: (None, tuple) = None, className: (None, str) = None, **attributes):
-        app.r, app.element, app.on_enter, app.on_exit, app.attributes = r, element, on_enter, on_exit, attributes
+    unsafe_attributes = ("href", "src", "alt")
+    def __init__(app, dom, r: io.BlazeioProtocol, element: bytes, on_enter: (None, tuple) = None, on_exit: (None, tuple) = None, className: (None, str) = None, **attributes):
+        app.dom, app.r, app.element, app.on_enter, app.on_exit, app.attributes = dom, r, element, on_enter, on_exit, attributes
         if className:
             app.attributes["class"] = className
 
     def __getattr__(app, key):
+        if (attr := getattr(app.dom, key, None)): return attr
+
         def element(*args, **kwargs):
-            return Element(app.r, key.encode(), *args, **kwargs)
+            return Element(app.dom, app.r, key.encode(), *args, **kwargs)
 
         element.__name__ = key
         return element
@@ -56,9 +58,9 @@ class Element:
         return False
 
 class Dom:
-    __slots__ = ("r", "lang", "on_enter", "on_exit")
+    __slots__ = ("r", "lang", "on_enter", "on_exit", "state")
     def __init__(app, r: io.BlazeioProtocol, lang: str = "en", on_enter: (None, tuple) = None, on_exit: (None, tuple) = None):
-        app.r, app.lang, app.on_enter, app.on_exit = r, lang.encode(), on_enter, on_exit
+        app.r, app.lang, app.on_enter, app.on_exit, app.state = r, lang.encode(), on_enter, on_exit, io.ddict()
 
     async def __aenter__(app):
         await app.r.write(b'<!DOCTYPE html>\n<html lang="%b">' % app.lang)
@@ -78,7 +80,7 @@ class Dom:
 
     def __getattr__(app, key):
         def element(*args, **kwargs):
-            return Element(app.r, key.encode(), *args, **kwargs)
+            return Element(app, app.r, key.encode(), *args, **kwargs)
 
         element.__name__ = key
         return element
