@@ -10,7 +10,11 @@ class CbDaemon:
         while True:
             try:
                 await app.event.wait_clear()
-                for callback in app.callbacks: callback()
+                for callback in app.callbacks:
+                    if io.iscoroutinefunction(callback):
+                        await callback()
+                    else:
+                        callback()
     
                 await io.sleep(app.asleep) # Sleep in between to avoid rapid wakeups
             except Exception as e:

@@ -54,13 +54,18 @@ class OOP_Route_Def:
         ...
 
     def attacher(app, class_):
+        if (methods := getattr(class_, "__io_routes_map__", None)) and isinstance(methods, (dict,)):
+            for name, method in methods.items():
+                app.add_route(method, route_name = name)
+
         for method in dir(class_):
             with Ehandler(ignore = Eof):
                 method = getattr(class_, method)
-                if not isinstance(method, (Callable,)):
+
+                if not isinstance(method, (Callable,)) or not (name := getattr(method, "__name__", None)):
                     raise Eof()
 
-                if (name := str(method.__name__)) == "__main_handler__":
+                if str(name) == "__main_handler__":
                     app.__main_handler__ = method
                     app.create_task(plog.info("Added %s => %s." % (name, name), func = app.attach, dnewline = False, newline = False))
                     raise Eof()

@@ -82,14 +82,19 @@ class RequestModel(BaseRequestModel):
     def __call__(app, *args, **kwargs):
         return Request(app, *args, **kwargs)
 
-    async def before_middleware(app, r: io.BlazeioProtocol):
-        if not (route := app.routes.get(r.path)): return # O(1) Middleware lookup
+    async def model_handler(app, r: io.BlazeioProtocol, route = None):
+        if not route:
+            route = app.routes.get(r.path)
 
         model = route.nargs[2]["model"]
-        
         if r.store is None:
             r.store = io.ddict()
 
-        await model.form_data(r)
+        return await model.form_data(r)
+
+    async def before_middleware(app, r: io.BlazeioProtocol):
+        if not (route := app.routes.get(r.path)): return # O(1) Middleware lookup
+
+        return await app.model_handler(r, route)
 
 if __name__ == "__main__": ...
