@@ -30,6 +30,22 @@ class SqlConnectionCursor:
 
     async def executemany(app, *args, **kwargs):
         async with app.sqlconn: return app.__cursor__.executemany(*args, **kwargs)
+    
+    async def fetch_json_row(app):
+        columns = [col[0] for col in app.description]
+        try:
+            for row in app:
+                return dict(zip(columns, row))
+        except io.Scope.Sql.sqlite3.Error:
+            ...
+
+    async def iter_json_rows(app):
+        columns = [col[0] for col in app.description]
+
+        try:
+            for row in app: yield dict(zip(columns, row))
+        except io.Scope.Sql.sqlite3.Error:
+            ...
 
 @io.Scope.Sql
 class SqlConnection:
@@ -173,9 +189,34 @@ class Events:
 
                 await parser.write(io.dumps(event, indent=0))
 
+class ScanQueryLogger:
+    __slots__ = ("srv", "queue", "event", "cond")
+    def __init__(app, srv):
+        app.queue, app.event, app.cond = io.deque(), io.SharpEvent(), io.ioCondition()
+        io.Scope.Sql.web.create_task_on_start(app.daemon())
+
+    def log(app, query):
+        app.queue.append(query)
+        app.event.set()
+
+    async def drain_queue(app):
+        while app.queue:
+            query = app.queue.popleft()
+            await query.cursor.execute("EXPLAIN QUERY PLAN %s" % query.args[0], *(query.args[1:]))
+            explain = await query.cursor.fetch_json_row()
+            
+            if not (detail := explain.get("detail")) or detail.find("SCAN ") == -1: continue
+
+            await io.plog.b_red("sqlite3io.logger", io.dumps(io.ddict(query = query.args[:2], explain = explain), indent=0))
+
+    async def daemon(app):
+        while 1:
+            await app.event.wait_clear()
+            await app.drain_queue()
+
 @io.Scope.Sql.instantiate
 class Server:
-    __slots__ = ("Sql", "conns", "cond", "signature_client", "states",)
+    __slots__ = ("Sql", "conns", "cond", "signature_client", "states", "logger")
     accept_methods: tuple = ("POST", "PUT")
     commit_frequency: int = ((60**2)*24)
     write_queries: tuple = ("INSERT", "UPDATE", "DELETE")
@@ -183,6 +224,7 @@ class Server:
         app.Sql = io.Scope.Sql
         app.conns = io.ddict()
         app.states = io.ddict()
+        app.logger = None if not app.Sql.App.log_scan_queries else ScanQueryLogger(app)
         app.cond = io.ioCondition()
         app.signature_client = app.Sql.SignatureClient(app.Sql.App.secret_key)
         io.Scope.Sql.web.create_task_on_start(app.commit_daemon())
@@ -267,10 +309,13 @@ class Server:
             query.args.append(form.parameters)
 
             query.executor = query.cursor.executemany if query.form.get("mode") == "executemany" else query.cursor.execute
-            
+
             if app.Sql.App.read_only:
                 if form.q[:form.q.find(" ")].upper() in app.write_queries:
                     raise io.Abort("Cannot perform write queries when the server is read only", 403)
+            
+            if app.logger:
+                app.logger.log(query)
 
             return query
 
