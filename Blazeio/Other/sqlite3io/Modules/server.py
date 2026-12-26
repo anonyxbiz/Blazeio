@@ -213,6 +213,7 @@ class Server:
     accept_methods: tuple = ("POST", "PUT")
     commit_frequency: int = ((60**2)*24)
     write_queries: tuple = ("INSERT", "UPDATE", "DELETE")
+    read_queries: tuple = ("SELECT", "WITH")
     def __init__(app):
         app.Sql = io.Scope.Sql
         app.conns = io.ddict()
@@ -307,7 +308,7 @@ class Server:
                 if form.q[:form.q.find(" ")].upper() in app.write_queries:
                     raise io.Abort("Cannot perform write queries when the server is read only", 403)
 
-            if app.logger and form.q[:form.q.find(" ")].upper() not in app.write_queries:
+            if app.logger and form.q[:form.q.find(" ")].upper() in app.read_queries:
                 app.logger.log(query)
 
             return query
