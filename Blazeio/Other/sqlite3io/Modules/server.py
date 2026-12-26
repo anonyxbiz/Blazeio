@@ -198,7 +198,7 @@ class ScanQueryLogger:
 
             explain = [i async for i in query.cursor.iter_json_rows()]
 
-            if not [detail for i in explain if (detail := i.get("detail")) and detail.find("SCAN ") != -1]: continue
+            if not [detail for i in explain if (detail := i.get("detail")) and detail.startswith("SCAN") and not detail.startswith("SCAN CONSTANT ROW")]: continue
 
             await io.plog.b_red("sqlite3io.logger", io.dumps(io.ddict(query = query.args[:2], explain = explain), indent=0))
 
