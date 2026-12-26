@@ -184,7 +184,7 @@ class Events:
 class ScanQueryLogger:
     __slots__ = ("srv", "queue", "event", "cond")
     def __init__(app, srv):
-        app.queue, app.event, app.cond = io.deque(), io.SharpEvent(), io.ioCondition()
+        app.srv, app.queue, app.event, app.cond = srv, io.deque(), io.SharpEvent(), io.ioCondition()
         io.Scope.Sql.web.create_task_on_start(app.daemon())
 
     def log(app, query):
@@ -194,13 +194,18 @@ class ScanQueryLogger:
     async def drain_queue(app):
         while app.queue:
             query = app.queue.popleft()
-            await query.cursor.execute("EXPLAIN QUERY PLAN %s" % query.args[0], *(query.args[1:]))
 
-            explain = [i async for i in query.cursor.iter_json_rows()]
-
-            if not [detail for i in explain if (detail := i.get("detail")) and detail.startswith("SCAN") and not detail.startswith("SCAN CONSTANT ROW")]: continue
-
-            await io.plog.b_red("sqlite3io.logger", io.dumps(io.ddict(query = query.args[:2], explain = explain), indent=0))
+            if app.srv.Sql.App.log_read_queries:
+                await io.plog.b_yellow("sqlite3io.logger", io.dumps(io.ddict(query = query.args[:2]), indent=0))
+    
+            if app.srv.Sql.App.log_scan_queries:
+                await query.cursor.execute("EXPLAIN QUERY PLAN %s" % query.args[0], *(query.args[1:]))
+    
+                explain = [i async for i in query.cursor.iter_json_rows()]
+    
+                if not [detail for i in explain if (detail := i.get("detail")) and detail.startswith("SCAN") and not detail.startswith("SCAN CONSTANT ROW")]: continue
+    
+                await io.plog.b_red("sqlite3io.logger", io.dumps(io.ddict(query = query.args[:2], explain = explain), indent=0))
 
     async def daemon(app):
         while 1:
@@ -218,7 +223,7 @@ class Server:
         app.Sql = io.Scope.Sql
         app.conns = io.ddict()
         app.states = io.ddict()
-        app.logger = None if not app.Sql.App.log_scan_queries else ScanQueryLogger(app)
+        app.logger = ScanQueryLogger(app) if any([app.Sql.App.log_read_queries, app.Sql.App.log_scan_queries) else None
         app.cond = io.ioCondition()
         app.signature_client = app.Sql.SignatureClient(app.Sql.App.secret_key)
         io.Scope.Sql.web.create_task_on_start(app.commit_daemon())
