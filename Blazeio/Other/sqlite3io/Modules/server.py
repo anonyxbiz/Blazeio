@@ -30,14 +30,6 @@ class SqlConnectionCursor:
 
     async def executemany(app, *args, **kwargs):
         async with app.sqlconn: return app.__cursor__.executemany(*args, **kwargs)
-    
-    async def fetch_json_row(app):
-        columns = [col[0] for col in app.description]
-        try:
-            for row in app:
-                return dict(zip(columns, row))
-        except io.Scope.Sql.sqlite3.Error:
-            ...
 
     async def iter_json_rows(app):
         columns = [col[0] for col in app.description]
@@ -203,9 +195,10 @@ class ScanQueryLogger:
         while app.queue:
             query = app.queue.popleft()
             await query.cursor.execute("EXPLAIN QUERY PLAN %s" % query.args[0], *(query.args[1:]))
-            explain = await query.cursor.fetch_json_row()
-            
-            if not (detail := explain.get("detail")) or detail.find("SCAN ") == -1: continue
+
+            explain = [i async for i in query.cursor.iter_json_rows()]
+
+            if not [detail for i in explain if (detail := i.get("detail")) and detail.find("SCAN ") != -1]: continue
 
             await io.plog.b_red("sqlite3io.logger", io.dumps(io.ddict(query = query.args[:2], explain = explain), indent=0))
 
@@ -313,8 +306,8 @@ class Server:
             if app.Sql.App.read_only:
                 if form.q[:form.q.find(" ")].upper() in app.write_queries:
                     raise io.Abort("Cannot perform write queries when the server is read only", 403)
-            
-            if app.logger:
+
+            if app.logger and form.q[:form.q.find(" ")].upper() not in app.write_queries:
                 app.logger.log(query)
 
             return query
