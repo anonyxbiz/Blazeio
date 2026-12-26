@@ -223,7 +223,7 @@ class Server:
         app.Sql = io.Scope.Sql
         app.conns = io.ddict()
         app.states = io.ddict()
-        app.logger = ScanQueryLogger(app) if any([app.Sql.App.log_read_queries, app.Sql.App.log_scan_queries) else None
+        app.logger = ScanQueryLogger(app) if any([app.Sql.App.log_read_queries, app.Sql.App.log_scan_queries]) else None
         app.cond = io.ioCondition()
         app.signature_client = app.Sql.SignatureClient(app.Sql.App.secret_key)
         io.Scope.Sql.web.create_task_on_start(app.commit_daemon())
