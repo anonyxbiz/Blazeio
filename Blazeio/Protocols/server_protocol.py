@@ -77,8 +77,8 @@ class BlazeioServerProtocol(BlazeioProtocol, BufferedProtocol, BlazeioPayloadUti
             app.abort_connection()
 
 class Httpkeepalive:
-    __slots__ = ("web", "after_middleware", "__default_handler__", "timeout", "_max", "keepalive_headers")
-    def __init__(app, web: (None, Utype,), after_middleware: (None, Utype) = None, __default_handler__: (None, Utype) = None, timeout: (int, Utype) = 60*60*5, _max: (int, Utype) = 1000**2):
+    __slots__ = ("web", "after_middleware", "__default_handler__", "timeout", "_max", "idle_timeout", "keepalive_headers")
+    def __init__(app, web: (None, Utype,), after_middleware: (None, Utype) = None, __default_handler__: (None, Utype) = None, timeout: (int, Utype) = 60*60*5, _max: (int, Utype) = 1000**2, idle_timeout: (int, Utype) = 60):
         set_from_args(app, locals(), Utype)
         if not app.after_middleware:
             if (after_middleware := app.web.declared_routes.pop("after_middleware", None)):
@@ -97,6 +97,11 @@ class Httpkeepalive:
 
     def get_handler(app):
         return app.__default_handler__ or app.web.__default_handler__
+
+    async def ensure_ready(app, r):
+        cb = ReMonitor.add_callback(app.idle_timeout, r.abort_connection)
+        await r.ensure_reading()
+        ReMonitor.rm_callback(cb)
 
     async def __main_handler__(app, r):
         while not r.transport.is_closing():
@@ -125,6 +130,8 @@ class Httpkeepalive:
                     await traceback_logger(exc, frame = 4)
 
                 ServerProtocolEssentials.reset(r)
+                
+                await app.ensure_ready(r)
 
 class ConnectionTaskShield:
     __slots__ = ("r", "cancel_on_disconnect",)
