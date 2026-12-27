@@ -100,8 +100,10 @@ class Httpkeepalive:
 
     async def ensure_ready(app, r):
         cb = ReMonitor.add_callback(app.idle_timeout, r.abort_connection)
-        await r.ensure_reading()
-        ReMonitor.rm_callback(cb)
+        try:
+            await r.ensure_reading()
+        finally:
+            ReMonitor.rm_callback(cb)
 
     async def __main_handler__(app, r):
         while not r.transport.is_closing():
@@ -130,7 +132,6 @@ class Httpkeepalive:
                     await traceback_logger(exc, frame = 4)
 
                 ServerProtocolEssentials.reset(r)
-                
                 await app.ensure_ready(r)
 
 class ConnectionTaskShield:
