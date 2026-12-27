@@ -99,7 +99,7 @@ class Httpkeepalive:
         return app.__default_handler__ or app.web.__default_handler__
 
     async def ensure_ready(app, r):
-        cb = ReMonitor.add_callback(app.idle_timeout, r.abort_connection)
+        cb = ReMonitor.add_callback(app.idle_timeout, r.cancel)
         try:
             await r.ensure_reading()
         finally:
