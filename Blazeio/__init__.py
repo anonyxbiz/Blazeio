@@ -203,9 +203,10 @@ class Handler(OOP_Route_Def):
 
     async def handle_client(app, r):
         try:
+            app.CONNECTION_COUNT += 1
             if not (peername := r.transport.get_extra_info('peername')):
                 raise Eof()
-                
+
             r.ip_host, r.ip_port = peername
 
             if app.ServerConfig.__log_requests__:
@@ -230,6 +231,8 @@ class Handler(OOP_Route_Def):
 
         if app.ServerConfig.__log_requests__:
             await Log.debug(r, "Completed with status %s in %s seconds" % (str(r.__status__), round(perf_counter() - r.__perf_counter__, 4)))
+
+        app.CONNECTION_COUNT -= 1
 
 class OnExit:
     __slots__ = ("func", "args", "kwargs")
@@ -670,6 +673,7 @@ class App(Handler, Rproxy, Server, Taskmng, Deprecated, Callbacks, Protocol_meth
         app.__server_config__ = kwargs.get("__server_config__") or dict(ioConf.default_http_server_config)
         app.loop = evloop or kwargs.get("loop") or get_event_loop()
         app.REQUEST_COUNT = 0
+        app.CONNECTION_COUNT = 0
         app.INBOUND_CHUNK_SIZE = kwargs.get("INBOUND_CHUNK_SIZE") or ioConf.INBOUND_CHUNK_SIZE
         app.declared_routes = kwargs.get("declared_routes") or OrderedDict()
         app.on_exit = kwargs.get("on_exit") or deque()
