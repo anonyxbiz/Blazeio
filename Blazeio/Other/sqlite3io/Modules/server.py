@@ -26,10 +26,10 @@ class SqlConnectionCursor:
         return await app.__conn__.__aexit__(*args)
 
     async def execute(app, *args, **kwargs):
-        async with app.sqlconn: return await app.sqlconn.loop.run_in_executor(app.sqlconn.executor, app.__cursor__.execute, *args, **kwargs)
+        async with app.sqlconn: return await app.sqlconn.loop.run_in_executor(app.sqlconn.executor, app.__cursor__.execute, *args, **kwargs) if io.Scope.Sql.App.use_threads else app.__cursor__.execute(*args, **kwargs)
 
     async def executemany(app, *args, **kwargs):
-        async with app.sqlconn: return await app.sqlconn.loop.run_in_executor(app.sqlconn.executor, app.__cursor__.executemany, *args, **kwargs)
+        async with app.sqlconn: return await app.sqlconn.loop.run_in_executor(app.sqlconn.executor, app.__cursor__.executemany, *args, **kwargs) if io.Scope.Sql.App.use_threads else app.__cursor__.executemany(*args, **kwargs)
 
     async def iter_json_rows(app):
         columns = [col[0] for col in app.description]
@@ -128,10 +128,10 @@ class SqlConnection:
         return app.__conn__.commit()
 
     async def execute(app, *args, **kwargs):
-        async with app: return await app.loop.run_in_executor(app.executor, app.__conn__.execute, *args, **kwargs)
+        async with app: return await app.loop.run_in_executor(app.executor, app.__conn__.execute, *args, **kwargs) if io.Scope.Sql.App.use_threads else app.__conn__.execute(*args, **kwargs)
 
     async def executemany(app, *args, **kwargs):
-        async with app: return await app.loop.run_in_executor(app.executor, app.__conn__.executemany, *args, **kwargs)
+        async with app: return await app.loop.run_in_executor(app.executor, app.__conn__.executemany, *args, **kwargs) if io.Scope.Sql.App.use_threads else app.__conn__.executemany(*args, **kwargs)
 
 @io.Scope.Sql.instantiate
 class Auth:
