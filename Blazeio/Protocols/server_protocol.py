@@ -4,8 +4,10 @@ from .server_protocol_extratools import *
 class BlazeioPayloadUtils:
     __slots__ = ()
     async def transporter(app):
-        await app.on_client_connected(app)
-        app.close()
+        try:
+            await app.on_client_connected(app)
+        finally:
+            app.close()
 
     def control(app, duration=0):
         return sleep(duration)
@@ -77,13 +79,14 @@ class BlazeioServerProtocol(BlazeioProtocol, BufferedProtocol, BlazeioPayloadUti
             app.abort_connection()
 
 class Httpkeepalive:
-    __slots__ = ("web", "after_middleware", "__default_handler__", "timeout", "_max", "idle_timeout", "keepalive_headers")
-    def __init__(app, web: (None, Utype,), after_middleware: (None, Utype) = None, __default_handler__: (None, Utype) = None, timeout: (int, Utype) = 60*60*5, _max: (int, Utype) = 1000**2, idle_timeout: (int, Utype) = 60):
+    __slots__ = ("web", "after_middleware", "__default_handler__", "timeout", "_max", "idle_timeout", "keepalive_headers", "event", "timeouts")
+    def __init__(app, web: (None, Utype,), after_middleware: (None, Utype) = None, __default_handler__: (None, Utype) = None, timeout: (int, Utype) = 60*60*5, _max: (int, Utype) = 1000**2, idle_timeout: (int, Utype) = 20):
         set_from_args(app, locals(), Utype)
+        app.event = SharpEvent()
+        app.timeouts = []
         if not app.after_middleware:
             if (after_middleware := app.web.declared_routes.pop("after_middleware", None)):
                 app.after_middleware = after_middleware.get("func")
-
         app.configure()
 
     def configure(app):
@@ -94,16 +97,25 @@ class Httpkeepalive:
             b"Connection: Keep-Alive\r\n"
             b"Keep-Alive: timeout=%d, max=%d\r\n" % (app.timeout, app._max)
         )
+        app.web.create_task_on_start(app.daemon())
 
     def get_handler(app):
         return app.__default_handler__ or app.web.__default_handler__
 
+    async def daemon(app):
+        while 1:
+            await app.event.wait_clear()
+            for cb in app.timeouts:
+                if (perf_counter() - cb[0]) < app.idle_timeout: continue
+                cb[1].cancel()
+
     async def ensure_ready(app, r):
-        cb = ReMonitor.add_callback(app.idle_timeout, r.cancel)
+        app.event.set()
+        app.timeouts.append(cb := (perf_counter(), r))
         try:
             await r.ensure_reading()
         finally:
-            ReMonitor.rm_callback(cb)
+            app.timeouts.remove(cb)
 
     async def __main_handler__(app, r):
         while not r.transport.is_closing():
@@ -132,7 +144,7 @@ class Httpkeepalive:
                     await traceback_logger(exc, frame = 4)
 
                 ServerProtocolEssentials.reset(r)
-                #await app.ensure_ready(r)
+                await app.ensure_ready(r)
 
 class ConnectionTaskShield:
     __slots__ = ("r", "cancel_on_disconnect",)
