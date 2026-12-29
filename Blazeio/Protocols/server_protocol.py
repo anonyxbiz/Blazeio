@@ -114,6 +114,8 @@ class Httpkeepalive:
         app.timeouts.append(cb := (perf_counter(), r))
         try:
             await r.ensure_reading()
+            if not r.__stream__:
+                r.cancel()
         finally:
             app.timeouts.remove(cb)
 
