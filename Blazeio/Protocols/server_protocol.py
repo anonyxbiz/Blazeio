@@ -104,6 +104,7 @@ class Httpkeepalive:
 
     async def daemon(app):
         while 1:
+            await sleep(app.idle_timeout)
             await app.event.wait_clear()
             for cb in app.timeouts:
                 if (perf_counter() - cb[0]) < app.idle_timeout: continue
