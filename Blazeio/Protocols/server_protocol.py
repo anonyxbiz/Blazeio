@@ -124,6 +124,7 @@ class Httpkeepalive:
         while not r.transport.is_closing():
             exc = None
             try:
+                await app.ensure_ready(r)
                 r += app.keepalive_headers
                 await app.get_handler()(r)
             except Abort as e:
@@ -147,7 +148,6 @@ class Httpkeepalive:
                     await traceback_logger(exc, frame = 4)
 
                 ServerProtocolEssentials.reset(r)
-                await app.ensure_ready(r)
 
 class ConnectionTaskShield:
     __slots__ = ("r", "cancel_on_disconnect",)
