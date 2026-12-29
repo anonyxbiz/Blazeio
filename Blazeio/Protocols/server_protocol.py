@@ -132,7 +132,7 @@ class Httpkeepalive:
                     await traceback_logger(exc, frame = 4)
 
                 ServerProtocolEssentials.reset(r)
-                await app.ensure_ready(r)
+                #await app.ensure_ready(r)
 
 class ConnectionTaskShield:
     __slots__ = ("r", "cancel_on_disconnect",)
