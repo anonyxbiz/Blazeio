@@ -105,7 +105,7 @@ class Httpkeepalive:
     async def timeout_daemon(app):
         while 1:
             await sleep(app.timeout)
-            for r in [task.__BlazeioProtocol__ for task in all_tasks(loop = ioConf.loop) if hasattr(task, "__BlazeioProtocol__") and hasattr(task.__BlazeioProtocol__, "__perf_counter__") and task.__BlazeioProtocol__.cancel_on_disconnect and (perf_counter() - task.__BlazeioProtocol__.__perf_counter__) >= app.timeout]:
+            for r in [task.__BlazeioProtocol__ for task in all_tasks(loop = ioConf.loop) if hasattr(task, "__BlazeioProtocol__") and hasattr(task.__BlazeioProtocol__, "__perf_counter__") and task.__BlazeioProtocol__.cancel_on_disconnect and (perf_counter() - task.__BlazeioProtocol__.__perf_counter__) >= (task.__BlazeioProtocol__.__timeout__ or app.timeout)]:
                 r.cancel()
 
     async def __main_handler__(app, r):
