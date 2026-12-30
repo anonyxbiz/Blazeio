@@ -109,11 +109,10 @@ class Httpkeepalive:
                 r.cancel()
 
     async def __main_handler__(app, r):
-        __perf_counter__ = perf_counter()
         while not r.transport.is_closing():
             exc = None
             try:
-                r.__perf_counter__ = __perf_counter__
+                r.__perf_counter__ = perf_counter()
                 r += app.keepalive_headers
                 await app.get_handler()(r)
             except Abort as e:
