@@ -80,7 +80,7 @@ class BlazeioServerProtocol(BlazeioProtocol, BufferedProtocol, BlazeioPayloadUti
 
 class Httpkeepalive:
     __slots__ = ("web", "after_middleware", "__default_handler__", "timeout", "_max", "idle_timeout", "keepalive_headers", "event", "timeouts")
-    def __init__(app, web: (None, Utype,), after_middleware: (None, Utype) = None, __default_handler__: (None, Utype) = None, timeout: (int, Utype) = 60*5, _max: (int, Utype) = 1000**2, idle_timeout: (int, Utype) = 20):
+    def __init__(app, web: (None, Utype,), after_middleware: (None, Utype) = None, __default_handler__: (None, Utype) = None, timeout: (int, Utype) = 60, _max: (int, Utype) = 1000**2, idle_timeout: (int, Utype) = 20):
         set_from_args(app, locals(), Utype)
         app.event = SharpEvent()
         app.timeouts = []
@@ -104,7 +104,8 @@ class Httpkeepalive:
 
     async def timeout_daemon(app):
         while 1:
-            await sleep(app.timeout)
+            await sleep(30)
+            await app.event.wait_clear()
             for r in [task.__BlazeioProtocol__ for task in all_tasks(loop = ioConf.loop) if hasattr(task, "__BlazeioProtocol__") and hasattr(task.__BlazeioProtocol__, "__perf_counter__") and task.__BlazeioProtocol__.cancel_on_disconnect and (perf_counter() - task.__BlazeioProtocol__.__perf_counter__) >= (task.__BlazeioProtocol__.__timeout__ or app.timeout)]:
                 r.cancel()
 
@@ -112,6 +113,7 @@ class Httpkeepalive:
         while not r.transport.is_closing():
             exc = None
             try:
+                app.event.set()
                 r.__perf_counter__ = perf_counter()
                 r += app.keepalive_headers
                 await app.get_handler()(r)
