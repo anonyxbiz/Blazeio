@@ -124,6 +124,7 @@ class Httpkeepalive:
         while not r.transport.is_closing():
             exc = None
             try:
+                r.__perf_counter__ = perf_counter()
                 await app.ensure_ready(r)
                 r += app.keepalive_headers
                 await app.get_handler()(r)
