@@ -80,7 +80,7 @@ class BlazeioServerProtocol(BlazeioProtocol, BufferedProtocol, BlazeioPayloadUti
 
 class Httpkeepalive:
     __slots__ = ("web", "after_middleware", "__default_handler__", "timeout", "_max", "idle_timeout", "keepalive_headers", "event", "timeouts")
-    def __init__(app, web: (None, Utype,), after_middleware: (None, Utype) = None, __default_handler__: (None, Utype) = None, timeout: (int, Utype) = 60*60*5, _max: (int, Utype) = 1000**2, idle_timeout: (int, Utype) = 20):
+    def __init__(app, web: (None, Utype,), after_middleware: (None, Utype) = None, __default_handler__: (None, Utype) = None, timeout: (int, Utype) = 60*5, _max: (int, Utype) = 1000**2, idle_timeout: (int, Utype) = 20):
         set_from_args(app, locals(), Utype)
         app.event = SharpEvent()
         app.timeouts = []
@@ -97,35 +97,22 @@ class Httpkeepalive:
             b"Connection: Keep-Alive\r\n"
             b"Keep-Alive: timeout=%d, max=%d\r\n" % (app.timeout, app._max)
         )
-        app.web.create_task_on_start(app.daemon())
+        app.web.create_task_on_start(app.timeout_daemon())
 
     def get_handler(app):
         return app.__default_handler__ or app.web.__default_handler__
 
-    async def daemon(app):
+    async def timeout_daemon(app):
         while 1:
-            await sleep(app.idle_timeout)
-            await app.event.wait_clear()
-            for cb in app.timeouts:
-                if (perf_counter() - cb[0]) < app.idle_timeout: continue
-                cb[1].cancel()
-
-    async def ensure_ready(app, r):
-        app.event.set()
-        app.timeouts.append(cb := (perf_counter(), r))
-        try:
-            await r.ensure_reading()
-            if not r.__stream__:
+            await sleep(app.timeout)
+            for r in [task.__BlazeioProtocol__ for task in all_tasks(loop = ioConf.loop) if hasattr(task, "__BlazeioProtocol__") and hasattr(task.__BlazeioProtocol__, "__perf_counter__") and task.__BlazeioProtocol__.cancel_on_disconnect and (perf_counter() - task.__BlazeioProtocol__.__perf_counter__) >= app.timeout]:
                 r.cancel()
-        finally:
-            app.timeouts.remove(cb)
 
     async def __main_handler__(app, r):
         while not r.transport.is_closing():
             exc = None
             try:
                 r.__perf_counter__ = perf_counter()
-                await app.ensure_ready(r)
                 r += app.keepalive_headers
                 await app.get_handler()(r)
             except Abort as e:
