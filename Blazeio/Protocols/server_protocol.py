@@ -16,7 +16,7 @@ class BlazeioPayloadUtils:
         app.transport.close()
 
 class BlazeioServerProtocol(BlazeioProtocol, BufferedProtocol, BlazeioPayloadUtils, ExtraToolset):
-    __slots__ = ('on_client_connected','__stream__','__is_buffer_over_high_watermark__','__is_at_eof__','__is_alive__','transport','method','tail','path','headers','__is_prepared__','__status__','content_length','current_length','__perf_counter__','ip_host','ip_port','identifier','__prepared_headers__','__miscellaneous__','__timeout__','__buff__','__buff__memory__','store','transfer_encoding','pull','write','encoder','encoder_obj','__evt__','__overflow_evt__','cancel', 'cancel_on_disconnect',)
+    __slots__ = ('on_client_connected','__stream__','__is_buffer_over_high_watermark__','__is_at_eof__','__is_alive__','__is_idle__','transport','method','tail','path','headers','__is_prepared__','__status__','content_length','current_length','__perf_counter__','ip_host','ip_port','identifier','__prepared_headers__','__miscellaneous__','__timeout__','__buff__','__buff__memory__','store','transfer_encoding','pull','write','encoder','encoder_obj','__evt__','__overflow_evt__','cancel', 'cancel_on_disconnect',)
     non_bodied_methods = ("GET", "HEAD", "OPTIONS", "DELETE")
     no_response_body_methods = ("HEAD",)
     def __init__(app, on_client_connected, evloop, INBOUND_CHUNK_SIZE=None):
@@ -28,6 +28,7 @@ class BlazeioServerProtocol(BlazeioProtocol, BufferedProtocol, BlazeioPayloadUti
         app.__is_buffer_over_high_watermark__ = False
         app.__is_at_eof__ = False
         app.__is_alive__ = True
+        app.__is_idle__ = False
         app.method = None
         app.tail = "handle_all_middleware"
         app.path = "handle_all_middleware"
@@ -79,11 +80,10 @@ class BlazeioServerProtocol(BlazeioProtocol, BufferedProtocol, BlazeioPayloadUti
             app.abort_connection()
 
 class Httpkeepalive:
-    __slots__ = ("web", "after_middleware", "__default_handler__", "timeout", "_max", "idle_timeout", "daemon_interval", "keepalive_headers", "event", "timeouts")
+    __slots__ = ("web", "after_middleware", "__default_handler__", "timeout", "_max", "idle_timeout", "daemon_interval", "keepalive_headers", "event",)
     def __init__(app, web: (None, Utype,), after_middleware: (None, Utype) = None, __default_handler__: (None, Utype) = None, timeout: (int, Utype) = 60*5, _max: (int, Utype) = 1000**2, idle_timeout: (int, Utype) = 20, daemon_interval: (int, Utype) = 30):
         set_from_args(app, locals(), Utype)
         app.event = SharpEvent()
-        app.timeouts = []
         if not app.after_middleware:
             if (after_middleware := app.web.declared_routes.pop("after_middleware", None)):
                 app.after_middleware = after_middleware.get("func")
@@ -97,7 +97,7 @@ class Httpkeepalive:
             b"Connection: Keep-Alive\r\n"
             b"Keep-Alive: timeout=%d, max=%d\r\n" % (app.timeout, app._max)
         )
-        app.web.create_task_on_start(app.timeout_daemon())
+        app.web.create_task_on_start(app.keepalive_daemon())
 
     def get_handler(app):
         return app.__default_handler__ or app.web.__default_handler__
@@ -108,11 +108,28 @@ class Httpkeepalive:
             for r in [task.__BlazeioProtocol__ for task in all_tasks(loop = ioConf.loop) if hasattr(task, "__BlazeioProtocol__") and hasattr(task.__BlazeioProtocol__, "__perf_counter__") and (perf_counter() - task.__BlazeioProtocol__.__perf_counter__) >= (task.__BlazeioProtocol__.__timeout__ or app.timeout)]:
                 r.cancel()
 
+    async def keepalive_daemon(app):
+        while 1:
+            await sleep(app.idle_timeout)
+            await app.event.wait_clear()
+
+            for r in [task.__BlazeioProtocol__ for task in all_tasks(loop = ioConf.loop) if hasattr(task, "__BlazeioProtocol__") and hasattr(task.__BlazeioProtocol__, "__is_idle__") and task.__BlazeioProtocol__.__is_idle__]:
+                r.transport.resume_reading()
+
+    async def ensure_ready(app, r):
+        try:
+            r.__is_idle__ = True
+            await r.ensure_reading()
+        finally:
+            r.__is_idle__ = False
+
+        return r
+
     async def __main_handler__(app, r):
         while not r.transport.is_closing():
             exc = None
             try:
-                r.__perf_counter__ = perf_counter()
+                app.event.set()
                 r += app.keepalive_headers
                 await app.get_handler()(r)
             except Abort as e:
@@ -136,6 +153,7 @@ class Httpkeepalive:
                     await traceback_logger(exc, frame = 4)
 
                 ServerProtocolEssentials.reset(r)
+                await app.ensure_ready(r)
 
 class ConnectionTaskShield:
     __slots__ = ("r", "cancel_on_disconnect",)

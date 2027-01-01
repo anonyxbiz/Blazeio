@@ -14,6 +14,7 @@ class ServerProtocolEssentials:
         app.__is_buffer_over_high_watermark__ = False
         app.__is_at_eof__ = False
         app.__is_alive__ = True
+        app.__is_idle__ = False
         app.method = None
         app.tail = "handle_all_middleware"
         app.path = "handle_all_middleware"
@@ -36,6 +37,7 @@ class ServerProtocolEssentials:
         app.__is_buffer_over_high_watermark__ = False
         app.__is_at_eof__ = False
         app.__is_alive__ = True
+        app.__is_idle__ = False
         app.method = None
         app.tail = "handle_all_middleware"
         app.path = "handle_all_middleware"
