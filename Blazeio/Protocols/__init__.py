@@ -45,7 +45,8 @@ class BlazeioProtocol:
     async def ensure_reading(app):
         if not app.transport.is_closing():
             if not app.__stream__:
-                app.transport.resume_reading()
+                if not app.transport.is_reading():
+                    app.transport.resume_reading()
                 await app.__evt__.wait_clear()
 
             if app.transport.is_closing(): app.abort_connection()
