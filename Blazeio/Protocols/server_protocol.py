@@ -113,7 +113,7 @@ class Httpkeepalive:
             await sleep(app.idle_timeout)
             await app.event.wait_clear()
 
-            for r in [task.__BlazeioProtocol__ for task in all_tasks(loop = ioConf.loop) if hasattr(task, "__BlazeioProtocol__") and hasattr(task.__BlazeioProtocol__, "__is_idle__") and task.__BlazeioProtocol__.__is_idle__]:
+            for r in [task.__BlazeioProtocol__ for task in all_tasks(loop = ioConf.loop) if hasattr(task, "__BlazeioProtocol__") and hasattr(task.__BlazeioProtocol__, "__is_idle__")]:
                 r.transport.resume_reading()
 
     async def ensure_ready(app, r):
