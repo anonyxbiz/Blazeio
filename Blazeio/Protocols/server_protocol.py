@@ -97,7 +97,7 @@ class Httpkeepalive:
             b"Connection: Keep-Alive\r\n"
             b"Keep-Alive: timeout=%d, max=%d\r\n" % (app.timeout, app._max)
         )
-        # app.web.create_task_on_start(app.keepalive_daemon())
+        app.web.create_task_on_start(app.keepalive_daemon())
 
     def get_handler(app):
         return app.__default_handler__ or app.web.__default_handler__
@@ -115,16 +115,6 @@ class Httpkeepalive:
 
             for r in [task.__BlazeioProtocol__ for task in all_tasks(loop = ioConf.loop) if hasattr(task, "__BlazeioProtocol__") and hasattr(task.__BlazeioProtocol__, "__is_idle__")]:
                 r.transport.resume_reading()
-
-    async def ensure_ready(app, r):
-        try:
-            r.__is_idle__ = True
-            r.transport.resume_reading()
-            await r.ensure_reading()
-        finally:
-            r.__is_idle__ = False
-
-        return r
 
     async def __main_handler__(app, r):
         while not r.transport.is_closing():
@@ -154,7 +144,6 @@ class Httpkeepalive:
                     await traceback_logger(exc, frame = 4)
 
                 ServerProtocolEssentials.reset(r)
-                await app.ensure_ready(r)
 
 class ConnectionTaskShield:
     __slots__ = ("r", "cancel_on_disconnect",)
