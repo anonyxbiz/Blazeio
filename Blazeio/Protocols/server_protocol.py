@@ -97,7 +97,7 @@ class Httpkeepalive:
             b"Connection: Keep-Alive\r\n"
             b"Keep-Alive: timeout=%d, max=%d\r\n" % (app.timeout, app._max)
         )
-        app.web.create_task_on_start(app.keepalive_daemon())
+        # app.web.create_task_on_start(app.keepalive_daemon())
 
     def get_handler(app):
         return app.__default_handler__ or app.web.__default_handler__
@@ -119,6 +119,7 @@ class Httpkeepalive:
     async def ensure_ready(app, r):
         try:
             r.__is_idle__ = True
+            r.transport.resume_reading()
             await r.ensure_reading()
         finally:
             r.__is_idle__ = False
