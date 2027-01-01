@@ -81,7 +81,7 @@ class BlazeioServerProtocol(BlazeioProtocol, BufferedProtocol, BlazeioPayloadUti
 
 class Httpkeepalive:
     __slots__ = ("web", "after_middleware", "__default_handler__", "timeout", "_max", "idle_timeout", "daemon_interval", "keepalive_headers", "event",)
-    def __init__(app, web: (None, Utype,), after_middleware: (None, Utype) = None, __default_handler__: (None, Utype) = None, timeout: (int, Utype) = 60*5, _max: (int, Utype) = 1000**2, idle_timeout: (int, Utype) = 20, daemon_interval: (int, Utype) = 30):
+    def __init__(app, web: (None, Utype,), after_middleware: (None, Utype) = None, __default_handler__: (None, Utype) = None, timeout: (int, Utype) = 60*5, _max: (int, Utype) = 1000**2, idle_timeout: (int, Utype) = 60, daemon_interval: (int, Utype) = 30):
         set_from_args(app, locals(), Utype)
         app.event = SharpEvent()
         if not app.after_middleware:
@@ -111,7 +111,6 @@ class Httpkeepalive:
     async def keepalive_daemon(app):
         while 1:
             await sleep(app.idle_timeout)
-            await app.event.wait_clear()
 
             for r in [task.__BlazeioProtocol__ for task in all_tasks(loop = ioConf.loop) if hasattr(task, "__BlazeioProtocol__") and hasattr(task.__BlazeioProtocol__, "__is_idle__")]:
                 r.transport.resume_reading()
@@ -120,7 +119,6 @@ class Httpkeepalive:
         while not r.transport.is_closing():
             exc = None
             try:
-                app.event.set()
                 r += app.keepalive_headers
                 await app.get_handler()(r)
             except Abort as e:
