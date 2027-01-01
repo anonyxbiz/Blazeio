@@ -138,7 +138,7 @@ class Simpleserve:
         app.handle_range()
 
         if not app.headers_demux.content_length in app.exclude_headers:
-            app.headers[app.headers_demux.content_length] = str(app.end - app.start + (1 if app.status == 206 else 0))
+            app.headers[app.headers_demux.content_length] = str(app.end - app.start + 1)
 
         if app.validate_cache(): return True
         
@@ -164,12 +164,12 @@ class Simpleserve:
     async def pull(app):
         async with async_open(app.file, "rb") as fd:
             if app.start: fd.seek(app.start)
-            while (chunk := await fd.read(app.CHUNK_SIZE)):
+
+            remaining = app.end - app.start + 1
+            while remaining > 0:
+                if not (chunk := await fd.read(min(app.CHUNK_SIZE, remaining))): break
+                remaining -= len(chunk)
                 yield chunk
-    
-                if app.start >= app.end: break
-                app.start += len(chunk)
-                fd.seek(app.start)
 
     async def aread(app, size: int):
         async with async_open(app.file, "rb") as fd:
