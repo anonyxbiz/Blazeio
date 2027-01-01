@@ -88,6 +88,9 @@ class Simpleserve:
             _ = br.find("-")
             start, end = br[:_], br[_ + 1:]
             app.start, app.end = int(start), int(end) if end else app.file_size - 1
+            
+            if not (app.end - app.start):
+                app.start, app.end = 0, app.file_size - 1
 
             if app.end > app.file_size:
                 raise Abort("Range Not Satisfiable", 416, {"Content-Range": "bytes */%d" % app.file_size, "Content-Type": app.content_type})
