@@ -45,6 +45,59 @@ class Simpleserve:
 
     def __aiter__(app):
         return app.pull()
+    
+    def handle_range_old(app):
+        if (range_ := app.r.headers.get('Range')) and (idx := range_.rfind('=')) != -1:
+            app.range_ = range_
+            br = range_[idx + 1:]
+            _ = br.find("-")
+            start, end = br[:_], br[_ + 1:]
+            app.start, app.end = int(start), int(end) if end else app.file_size
+
+            if (app.end - app.start) > 1:
+                app.end -= 1
+
+            if not (app.end - app.start) or app.end > app.file_size:
+                raise Abort("Range Not Satisfiable", 416, {"Content-Range": "bytes */%d" % app.file_size, "Content-Type": app.content_type})
+
+            app.headers["Content-Range"] = "bytes %s-%s/%s" % (app.start, app.end, app.file_size)
+            if not app.status: app.status = 206
+        else:
+            app.start, app.end, app.range_ = 0, app.file_size, range_
+            if not app.status: app.status = 200
+    
+    def handle_range(app):
+        if (range_ := app.r.headers.get('Range')) and (idx := range_.rfind('=')) != -1:
+            app.range_ = range_
+            spec = range_[idx + 1:].strip()
+        
+            try:
+                if spec.startswith("-"):
+                    n = int(spec[1:])
+                    if n <= 0:
+                        raise ValueError
+                    app.start = max(app.file_size - n, 0)
+                    app.end   = app.file_size - 1
+                else:
+                    start_s, _, end_s = spec.partition("-")
+                    app.start = int(start_s)
+                    app.end   = int(end_s) if end_s else app.file_size - 1
+            except ValueError:
+                raise Abort("Range Not Satisfiable", 416, {"Content-Range": "bytes */%d" % app.file_size, "Content-Type": app.content_type})
+        
+            if app.start > app.end or app.start >= app.file_size or app.end < 0:
+                raise Abort("Range Not Satisfiable", 416, {"Content-Range": "bytes */%d" % app.file_size, "Content-Type": app.content_type})
+        
+            app.end = min(app.end, app.file_size - 1)
+
+            app.headers["Content-Range"] = "bytes %s-%s/%s" % (app.start, app.end, app.file_size)
+
+            if not app.status:
+                app.status = 206
+        else:
+            app.start, app.end, app.range_ = 0, app.file_size - 1, range_
+            if not app.status:
+                app.status = 200
 
     def prepare_metadata(app):
         if not hasattr(app, "file_size"):
@@ -81,28 +134,11 @@ class Simpleserve:
         if app.cache_control:
             if not (i := "Cache-control") in app.exclude_headers:
                 app.headers[i] = "public, max-age=%s, must-revalidate" % (app.cache_control.get("max-age", "3600") if app.content_type[:app.content_type.find("/")] not in app.rare_validation else "3600")
-
-        if (range_ := app.r.headers.get('Range')) and (idx := range_.rfind('=')) != -1:
-            app.range_ = range_
-            br = range_[idx + 1:]
-            _ = br.find("-")
-            start, end = br[:_], br[_ + 1:]
-            app.start, app.end = int(start), int(end) if end else app.file_size
-
-            if (app.end - app.start) > 1:
-                app.end -= 1
-
-            if not (app.end - app.start) or app.end > app.file_size:
-                raise Abort("Range Not Satisfiable", 416, {"Content-Range": "bytes */%d" % app.file_size, "Content-Type": app.content_type})
-
-            app.headers["Content-Range"] = "bytes %s-%s/%s" % (app.start, app.end, app.file_size)
-            if not app.status: app.status = 206
-        else:
-            app.start, app.end, app.range_ = 0, app.file_size, range_
-            if not app.status: app.status = 200
+        
+        app.handle_range()
 
         if not app.headers_demux.content_length in app.exclude_headers:
-            app.headers[app.headers_demux.content_length] = str(app.end - app.start)
+            app.headers[app.headers_demux.content_length] = str(app.end - app.start + (1 if app.status == 206 else 0))
 
         if app.validate_cache(): return True
         
